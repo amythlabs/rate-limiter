@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>spring-boot-starter-rate-limiter</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>Rate Limiting Spring Boot Starter</name>
   <description>This project delivers a flexible, production-ready rate limiting solution for Spring Boot applications. It supports both monolithic setups (with fast in-memory Caffeine integration) and distributed microservice architectures (with Redis support) for both MVC and WebFlux.</description>
   <url>https://github.com/amythlabs/rate-limiter</url>
@@ -37,13 +37,13 @@
     <dependency>
       <groupId>io.github.amythlabs</groupId>
       <artifactId>rate-limiting-core</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>io.github.amythlabs</groupId>
       <artifactId>rate-limiting-spring-boot-autoconfigure</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>

@@ -4,10 +4,10 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>demo-webflux</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>Rate Limiting Demo WebFlux (SSE)</name>
   <description>Parent POM for a Spring-friendly rate limiter with MVC and WebFlux support.</description>
-  <url>https://github.com/amythlabs/rate-limiter/samples/demo-webflux</url>
+  <url>https://github.com/amythlabs/rate-limiter/demo-webflux</url>
   <licenses>
     <license>
       <name>Apache License, Version 2.0</name>
@@ -29,27 +29,27 @@
     </developer>
   </developers>
   <scm>
-    <connection>scm:git:https://github.com/amythlabs/rate-limiter.git/samples/demo-webflux</connection>
-    <developerConnection>scm:git:ssh://git@github.com/amythlabs/rate-limiter.git/samples/demo-webflux</developerConnection>
-    <url>https://github.com/amythlabs/rate-limiter/samples/demo-webflux</url>
+    <connection>scm:git:https://github.com/amythlabs/rate-limiter.git/demo-webflux</connection>
+    <developerConnection>scm:git:ssh://git@github.com/amythlabs/rate-limiter.git/demo-webflux</developerConnection>
+    <url>https://github.com/amythlabs/rate-limiter/demo-webflux</url>
   </scm>
   <dependencies>
     <dependency>
       <groupId>io.github.amythlabs</groupId>
       <artifactId>spring-boot-starter-rate-limiter</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webflux</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
     </dependency>
   </dependencies>

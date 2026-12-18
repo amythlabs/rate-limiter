@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.github.amythlabs</groupId>
         <artifactId>rate-limiter</artifactId>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>demo-mvc</artifactId>
@@ -14,8 +14,6 @@
     <packaging>jar</packaging>
 
     <properties>
-        <maven.compiler.source>21</maven.compiler.source>
-        <maven.compiler.target>21</maven.compiler.target>
         <jacoco.skip>true</jacoco.skip>
         <skipTests>true</skipTests>
         <maven.deploy.skip>true</maven.deploy.skip>
@@ -32,7 +30,7 @@
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

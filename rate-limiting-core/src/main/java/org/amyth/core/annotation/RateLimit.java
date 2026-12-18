@@ -18,141 +18,111 @@ package org.amyth.core.annotation;
 
 import org.amyth.core.api.KeyStrategy;
 
-import java.lang.annotation.*;
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Repeatable;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Annotation for rate limiting method or class invocations.
- * <p>
- * Use {@code @RateLimit} to restrict the number of allowed requests within a specified time window.
- * Supports various keying strategies (IP, user, header, cookie, custom) and flexible configuration.
- * </p>
- * <h2>Usage Examples</h2>
+ * Rate-limits a controller method (or every method of a controller class).
+ *
+ * <p>Each annotation is an independent rule with its own counters. The annotation is
+ * {@link Repeatable repeatable}, so one endpoint can have several limits, for example a short
+ * burst limit and a longer daily limit, or one limit per IP and one per user:</p>
+ *
  * <pre>{@code
- * // Example 1: Limit to 5 requests per hour per user
- * @RateLimit(permits = 5, window = 1, unit = TimeUnit.HOURS, key = "#userId", strategy = KeyStrategy.USER)
- * public void getProfile() { ... }
- *
- * // Example 2: Limit to 100 requests per minute per IP
- * @RateLimit(permits = 100, window = 1, unit = TimeUnit.MINUTES)
- * public void getData() { ... }
- *
- * // Example 3: Limit to 10 requests per day using a custom header
- * @RateLimit(permits = 10, window = 1, unit = TimeUnit.DAYS,
- *           strategy = KeyStrategy.HEADER,
- *           strategyArg = "X-Api-Key",
- *           key = "#request.getHeader('X-Api-Key')")
- * public void getReport() { ... }
- *
- * // Example 4: Limit to 20 requests per 10 seconds, using a cookie value
- * @RateLimit(permits = 20, window = 10, unit = TimeUnit.SECONDS,
- *           strategy = KeyStrategy.COOKIE,
- *           strategyArg = "SESSIONID",
- *           key = "#request.getCookie('SESSIONID')")
- * public void submitForm() { ... }
- *
- * // Example 5: Apply rate limit to all methods in a class
- * @RateLimit(permits = 50, window = 1, unit = TimeUnit.HOURS)
- * public class MyController { ... }
+ * @RateLimit(name = "login-ip",    permits = 5,  window = 1, unit = TimeUnit.MINUTES)
+ * @RateLimit(name = "login-email", permits = 10, window = 1, unit = TimeUnit.HOURS,
+ *            key = "#request.getParameter('email')")
+ * @PostMapping("/login")
+ * public Token login(...) { ... }
  * }</pre>
- * <h2>Parameters</h2>
- * <ul>
- *   <li><b>permits</b>: Maximum number of allowed requests within the specified window.</li>
- *   <li><b>window</b>: Duration of the rate limit window.</li>
- *   <li><b>unit</b>: Time unit for the window duration.</li>
- *   <li><b>key</b>: SpEL expression to extract the key for rate limiting.</li>
- *   <li><b>strategy</b>: Strategy for resolving the rate limit key.</li>
- *   <li><b>strategyArg</b>: Argument for the selected strategy, such as cookie or header name.</li>
- *   <li><b>sendHeaders</b>: Whether to send rate limit headers in the response.</li>
- *   <li><b>httpStatus</b>: HTTP status code returned when the rate limit is exceeded.</li>
- * </ul>
- * <p>
- * This annotation can be applied at the method or class level. When applied at the class level, all methods inherit the rate limit unless overridden.
- * </p>
+ *
+ * <p><b>Keys.</b> Requests are grouped by {@link #strategy()} (client IP by default) or by the SpEL
+ * {@link #key()} expression. When the chosen value is missing (no header, no cookie, anonymous
+ * user, empty SpEL result) the limiter falls back to the client IP, so one client can never
+ * exhaust a shared "unknown" bucket for everyone. Values other than IPs and user IDs are hashed
+ * before they are stored, so secrets such as API keys never reach the backing store.</p>
+ *
+ * <p>Method-level annotations replace class-level ones for that method.</p>
  */
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
+@Documented
 @Inherited
+@Repeatable(RateLimits.class)
 public @interface RateLimit {
+
     /**
-     * Maximum number of allowed requests within the specified window.
-     * <p>
-     * For example, {@code permits = 100} allows up to 100 requests per window per key.
-     * </p>
+     * Name of this rule. Counters are kept per rule, so two endpoints never share a budget.
+     * Defaults to {@code ClassName#methodName}. Give rules a name when you want stable metric
+     * tags, or when several endpoints should deliberately share one budget.
      *
-     * @return the maximum number of permitted requests
+     * @return the rule name, or empty for the default
+     */
+    String name() default "";
+
+    /**
+     * Maximum number of requests allowed per key within the window.
+     *
+     * @return permitted requests per window
      */
     long permits() default 60;
 
     /**
-     * Duration of the rate limit window.
-     * <p>
-     * Used together with {@link #unit()} to define the time window (e.g., 1 HOUR, 10 SECONDS).
-     * </p>
+     * Length of the window, in {@link #unit()}.
      *
-     * @return the duration of the rate limit window
+     * @return the window length
      */
     long window() default 60;
 
     /**
-     * Time unit for the window duration.
-     * <p>
-     * Common values: {@code TimeUnit.SECONDS}, {@code TimeUnit.MINUTES}, {@code TimeUnit.HOURS}, {@code TimeUnit.DAYS}.
-     * </p>
+     * Time unit of {@link #window()}.
      *
-     * @return the time unit for the window duration
+     * @return the unit
      */
-    java.util.concurrent.TimeUnit unit() default TimeUnit.SECONDS;
+    TimeUnit unit() default TimeUnit.SECONDS;
 
     /**
-     * SpEL expression to extract the key for rate limiting.
-     * <p>
-     * Examples: {@code "#userId"}, {@code "#request.getHeader('X-Api-Key')"}.
-     * If empty, uses the default for the selected {@link #strategy()}.
-     * </p>
+     * SpEL expression that produces the key, evaluated against {@code #request}
+     * ({@code HttpServletRequest} in MVC, {@code ServerHttpRequest} in WebFlux).
+     * Takes precedence over {@link #strategy()}.
+     * Example: {@code "#request.getHeader('X-Api-Key')"}.
      *
-     * @return the SpEL expression for key extraction
+     * @return the SpEL expression, or empty to use the strategy
      */
     String key() default "";
 
     /**
-     * Strategy for resolving the rate limit key.
-     * <p>
-     * Options: IP (default), COOKIE, HEADER, USER, CUSTOM.
-     * Determines how requests are grouped for rate limiting.
-     * </p>
+     * How requests are grouped when no {@link #key()} is given.
      *
-     * @return the strategy to use for key resolution
+     * @return the key strategy
      */
     KeyStrategy strategy() default KeyStrategy.IP;
 
     /**
-     * Argument for the selected strategy, such as cookie or header name.
-     * <p>
-     * Used with COOKIE (e.g., "SESSIONID"), HEADER (e.g., "X-Api-Key"), or USER (e.g., claim name).
-     * </p>
+     * Argument for the strategy: the header name for {@link KeyStrategy#HEADER}, the cookie name
+     * for {@link KeyStrategy#COOKIE}.
      *
-     * @return the argument for the selected strategy
+     * @return the strategy argument
      */
     String strategyArg() default "";
 
     /**
-     * Whether to send rate limit headers in the response.
-     * <p>
-     * If true, headers like {@code X-RateLimit-Remaining} and {@code Retry-After} are included.
-     * </p>
+     * Whether to add {@code X-RateLimit-*} and {@code Retry-After} headers.
      *
-     * @return true if rate limit headers should be sent, false otherwise
+     * @return true to send headers
      */
     boolean sendHeaders() default true;
 
     /**
-     * HTTP status code returned when the rate limit is exceeded.
-     * <p>
-     * Default is 429 (Too Many Requests). Can be customized as needed.
-     * </p>
+     * HTTP status used when the limit is exceeded.
      *
-     * @return the HTTP status code to use when rate limit is exceeded
+     * @return the status code (default 429)
      */
     int httpStatus() default 429;
 }

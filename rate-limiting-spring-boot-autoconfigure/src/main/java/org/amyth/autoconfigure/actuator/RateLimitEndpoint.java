@@ -1,50 +1,57 @@
+/*
+ * Copyright 2025 amythlabs
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.amyth.autoconfigure.actuator;
 
-import org.amyth.autoconfigure.metrics.RateLimitMetricsBinder;
-import org.amyth.core.api.RateLimiter;
+import org.amyth.autoconfigure.metrics.RateLimitMetrics;
+import org.amyth.autoconfigure.support.PolicyRegistry;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 
 import java.time.Instant;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Simple read-only endpoint exposing rate limit meta.
- *
- * GET /actuator/ratelimit
- */
+/** {@code /actuator/ratelimit}: totals and configured policies. */
 @Endpoint(id = "ratelimit")
-public final class RateLimitEndpoint {
+public class RateLimitEndpoint {
 
-    private final RateLimiter limiter;
-    private final RateLimitMetricsBinder metrics;
+    private final RateLimitMetrics metrics;
+    private final PolicyRegistry policies;
 
     /**
-     * Creates a new RateLimitEndpoint instance.
-     *
-     * @param limiter The rate limiter instance to expose metrics for
-     * @param metrics The metrics binder to collect rate limiting statistics
+     * @param metrics  the metrics
+     * @param policies the configured policies
      */
-    public RateLimitEndpoint(RateLimiter limiter, RateLimitMetricsBinder metrics) {
-        this.limiter = limiter;
+    public RateLimitEndpoint(RateLimitMetrics metrics, PolicyRegistry policies) {
         this.metrics = metrics;
+        this.policies = policies;
     }
 
-    /**
-     * Returns current rate limiting metrics and statistics.
-     *
-     * @return A map containing rate limit metrics including timestamp, backend type,
-     *         algorithm, and request counts
-     */
+    /** @return a summary */
     @ReadOperation
     public Map<String, Object> info() {
-        Map<String, Object> out = new HashMap<>();
+        Map<String, Object> out = new LinkedHashMap<>();
         out.put("time", Instant.now().toString());
-        out.put("backend", metrics.getBackendTag());
-        out.put("algo", metrics.getAlgoTag());
-        out.put("allowedTotal", metrics.getAllowedTotal());
-        out.put("blockedTotal", metrics.getBlockedTotal());
+        out.put("backend", metrics.backend());
+        out.put("algo", "sliding_window_counter");
+        out.put("allowedTotal", metrics.allowedTotal());
+        out.put("blockedTotal", metrics.blockedTotal());
+        out.put("storeErrorTotal", metrics.storeErrorTotal());
+        out.put("policies", policies.describe());
         return out;
     }
 }

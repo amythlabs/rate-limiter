@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>rate-limiting-spring-boot-autoconfigure</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>Rate Limiting Spring Boot AutoConfigure</name>
   <description>Spring Boot auto-configuration: MVC interceptor, WebFlux filter, @ConfigurationProperties, Actuator endpoint, Micrometer metrics, optional Redis store.</description>
   <url>https://github.com/amythlabs/rate-limiter</url>
@@ -37,54 +37,54 @@
     <dependency>
       <groupId>io.github.amythlabs</groupId>
       <artifactId>rate-limiting-core</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-autoconfigure</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-configuration-processor</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-web</artifactId>
-      <version>3.5.4</version>
+      <artifactId>spring-boot-starter-webmvc</artifactId>
+      <version>4.1.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webflux</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
-      <version>3.5.4</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-core</artifactId>
-      <version>1.15.2</version>
+      <version>1.17.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>
     <dependency>
       <groupId>org.springframework.data</groupId>
       <artifactId>spring-data-redis</artifactId>
-      <version>3.5.2</version>
+      <version>4.1.2</version>
       <scope>compile</scope>
       <optional>true</optional>
     </dependency>

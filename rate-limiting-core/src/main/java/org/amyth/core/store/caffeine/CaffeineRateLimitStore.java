@@ -20,78 +20,98 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
 import com.github.benmanes.caffeine.cache.Ticker;
+import org.amyth.core.algo.SlidingWindowRateLimiter;
 import org.amyth.core.api.RateLimitStore;
+import org.amyth.core.model.WindowCounts;
 
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ConcurrentMap;
 
 /**
- * RateLimitStore implementation backed by Caffeine in-memory cache.
- * <p>
- * Provides atomic increment and expiration for rate limit buckets.
- * Suitable for single-node deployments or ephemeral rate limiting.
- * </p>
+ * In-memory store backed by Caffeine. Counters expire after their time-to-live.
+ *
+ * <p>Use it for a single instance, or as the local fallback when a shared store fails. With
+ * several instances each one counts separately, so the effective limit is multiplied by the
+ * number of instances.</p>
  */
 public class CaffeineRateLimitStore implements RateLimitStore {
-    private final Cache<String, AtomicLong> cache;
+
+    private record Counter(long count, long ttlNanos) {
+    }
+
+    private final Cache<String, Counter> cache;
 
     /**
-     * Constructs a CaffeineRateLimitStore with the specified maximum cache size.
+     * Creates a store with the system ticker.
      *
-     * @param maxSize the maximum number of entries the cache can hold
+     * @param maxSize maximum number of counters kept in memory
      */
     public CaffeineRateLimitStore(long maxSize) {
-        this.cache = Caffeine.newBuilder()
-                .maximumSize(maxSize)
-                .build();
+        this(maxSize, Ticker.systemTicker());
     }
 
     /**
-     * Constructs a CaffeineRateLimitStore with custom cache size and ticker.
-     * Allows for custom expiration policies via the provided ticker.
+     * Creates a store with a custom ticker (for tests).
      *
-     * @param maxSize the maximum number of entries the cache can hold
-     * @param ticker  the ticker to use for cache expiration
+     * @param maxSize maximum number of counters kept in memory
+     * @param ticker  time source for expiry
      */
     public CaffeineRateLimitStore(long maxSize, Ticker ticker) {
         this.cache = Caffeine.newBuilder()
                 .maximumSize(maxSize)
-                .expireAfter(new Expiry<String, AtomicLong>() {
+                .ticker(ticker)
+                .expireAfter(new Expiry<String, Counter>() {
                     @Override
-                    public long expireAfterCreate(String key, AtomicLong value, long currentTime) {
-                        return TimeUnit.MILLISECONDS.toNanos(0); // default, overwritten per entry
+                    public long expireAfterCreate(String key, Counter value, long currentTime) {
+                        return value.ttlNanos();
                     }
+
                     @Override
-                    public long expireAfterUpdate(String key, AtomicLong value, long currentTime, long currentDuration) {
-                        return currentDuration;
+                    public long expireAfterUpdate(String key, Counter value, long currentTime, long currentDuration) {
+                        return currentDuration; // TTL counts from creation, like Redis PEXPIRE on first INCR
                     }
+
                     @Override
-                    public long expireAfterRead(String key, AtomicLong value, long currentTime, long currentDuration) {
+                    public long expireAfterRead(String key, Counter value, long currentTime, long currentDuration) {
                         return currentDuration;
                     }
                 })
-                .ticker(ticker)
                 .build();
     }
 
-    public long incrementAndGet(String bucketKey, long ttlMillis) {
-        AtomicLong counter = cache.get(bucketKey, k -> new AtomicLong(0));
-        cache.policy().expireVariably().ifPresent(p -> p.setExpiresAfter(bucketKey, Duration.ofMillis(ttlMillis)));
-        return counter.incrementAndGet();
+    @Override
+    public WindowCounts tryAcquire(String currentWindowKey, String previousWindowKey,
+                                   double previousWeight, long permits, Duration ttl) {
+        Counter prev = cache.getIfPresent(previousWindowKey);
+        long previous = prev == null ? 0 : prev.count();
+        long ttlNanos = Math.max(1, ttl.toNanos());
+        boolean[] acquired = new boolean[1];
+        ConcurrentMap<String, Counter> map = cache.asMap();
+        Counter updated = map.compute(currentWindowKey, (k, existing) -> {
+            long current = existing == null ? 0 : existing.count();
+            if (previous * previousWeight + current + 1 <= permits + SlidingWindowRateLimiter.EPSILON) {
+                acquired[0] = true;
+                return new Counter(current + 1, existing == null ? ttlNanos : existing.ttlNanos());
+            }
+            return existing; // unchanged (null stays absent)
+        });
+        long current = updated == null ? 0 : updated.count();
+        return new WindowCounts(current, previous, acquired[0]);
     }
 
-    public long get(String bucketKey) {
-        AtomicLong v = cache.getIfPresent(bucketKey);
-        return v == null ? 0L : v.get();
-    }
-
-    public void expire(String bucketKey, long ttlMillis) {
-        cache.policy().expireVariably().ifPresent(p -> p.setExpiresAfter(bucketKey, Duration.ofMillis(ttlMillis)));
+    /**
+     * Current count for a key (for tests and diagnostics).
+     *
+     * @param key the counter key
+     * @return the count, 0 when absent or expired
+     */
+    public long count(String key) {
+        Counter c = cache.getIfPresent(key);
+        return c == null ? 0 : c.count();
     }
 
     // package-private, for tests only
-    Cache<String, AtomicLong> cache() {
+    Cache<String, ?> cache() {
         return cache;
     }
 }

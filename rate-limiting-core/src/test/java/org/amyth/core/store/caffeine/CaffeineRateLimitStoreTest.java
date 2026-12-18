@@ -1,100 +1,97 @@
+/*
+ * Copyright 2025 amythlabs
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.amyth.core.store.caffeine;
 
-import org.junit.jupiter.api.DisplayName;
+import org.amyth.core.model.WindowCounts;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class CaffeineRateLimitStoreTest {
 
+    private static final Duration TTL = Duration.ofSeconds(2);
+
     @Test
-    @DisplayName("get() returns 0 for a missing key")
-    void returnsZeroForMissingKey() {
+    void acquiresUntilPermitsAreUsed() {
         CaffeineRateLimitStore store = new CaffeineRateLimitStore(1_000);
-        assertEquals(0L, store.get("nope"));
+        assertThat(store.tryAcquire("c", "p", 1.0, 2, TTL)).isEqualTo(new WindowCounts(1, 0, true));
+        assertThat(store.tryAcquire("c", "p", 1.0, 2, TTL)).isEqualTo(new WindowCounts(2, 0, true));
+        assertThat(store.tryAcquire("c", "p", 1.0, 2, TTL)).isEqualTo(new WindowCounts(2, 0, false));
+        assertThat(store.count("c")).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("incrementAndGet() creates entry and increments atomically")
-    void incrementCreatesAndIncrements() {
+    void previousWindowCountsWithItsWeight() {
         CaffeineRateLimitStore store = new CaffeineRateLimitStore(1_000);
-
-        long v1 = store.incrementAndGet("k1", 5_000);
-        long v2 = store.incrementAndGet("k1", 5_000);
-        long v3 = store.incrementAndGet("k1", 5_000);
-
-        assertEquals(1L, v1);
-        assertEquals(2L, v2);
-        assertEquals(3L, v3);
-        assertEquals(3L, store.get("k1"));
+        for (int i = 0; i < 4; i++) store.tryAcquire("p", "pp", 1.0, 10, TTL);
+        // previous 4 * 0.5 = 2, so with permits 3 only one more fits
+        assertThat(store.tryAcquire("c", "p", 0.5, 3, TTL).acquired()).isTrue();
+        WindowCounts blocked = store.tryAcquire("c", "p", 0.5, 3, TTL);
+        assertThat(blocked).isEqualTo(new WindowCounts(1, 4, false));
     }
 
     @Test
-    @DisplayName("Different keys are isolated")
-    void isolatedKeys() {
+    void rejectedRequestOnEmptyKeyCreatesNothing() {
         CaffeineRateLimitStore store = new CaffeineRateLimitStore(1_000);
-
-        store.incrementAndGet("A", 5_000);
-        store.incrementAndGet("A", 5_000);
-        store.incrementAndGet("B", 5_000);
-
-        assertEquals(2L, store.get("A"));
-        assertEquals(1L, store.get("B"));
+        for (int i = 0; i < 5; i++) store.tryAcquire("p", "pp", 1.0, 10, TTL);
+        assertThat(store.tryAcquire("c", "p", 1.0, 5, TTL)).isEqualTo(new WindowCounts(0, 5, false));
+        assertThat(store.count("c")).isZero();
     }
 
     @Test
-    @DisplayName("Entries expire after TTL")
-    void respectsTtlExpiry() throws InterruptedException {
+    void countersExpireAfterTtlFromCreation() {
         TestTicker ticker = new TestTicker();
-
         CaffeineRateLimitStore store = new CaffeineRateLimitStore(100, ticker);
-
-        assertEquals(1, store.incrementAndGet("bucket", 2000)); // count=1
-
-        // advance fake clock beyond TTL
-        ticker.advance(2000, TimeUnit.MILLISECONDS);
-
-        // trigger cache cleanup
+        store.tryAcquire("c", "p", 1.0, 10, TTL);
+        ticker.advance(1500, TimeUnit.MILLISECONDS);
+        store.tryAcquire("c", "p", 1.0, 10, TTL); // update must not extend the TTL
+        assertThat(store.count("c")).isEqualTo(2);
+        ticker.advance(600, TimeUnit.MILLISECONDS);
         store.cache().cleanUp();
-
-        assertEquals(0, store.get("bucket"));
+        assertThat(store.count("c")).isZero();
     }
 
     @Test
-    @DisplayName("Concurrent increments are aggregated correctly")
-    void concurrentIncrements() throws Exception {
+    void concurrentAcquiresNeverExceedPermits() throws Exception {
         CaffeineRateLimitStore store = new CaffeineRateLimitStore(10_000);
-
-        final String key = "concurrent";
-        final int threads = 8;
-        final int perThread = 200;
-        final long ttlMs = 2_000;
-
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        AtomicInteger acquired = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(8);
         List<Callable<Void>> tasks = new ArrayList<>();
-
-        for (int t = 0; t < threads; t++) {
+        for (int t = 0; t < 8; t++) {
             tasks.add(() -> {
-                for (int i = 0; i < perThread; i++) {
-                    store.incrementAndGet(key, ttlMs);
+                for (int i = 0; i < 200; i++) {
+                    if (store.tryAcquire("c", "p", 1.0, 500, TTL).acquired()) acquired.incrementAndGet();
                 }
                 return null;
             });
         }
-
-        List<Future<Void>> futures = pool.invokeAll(tasks);
-        for (Future<Void> f : futures) f.get(5, TimeUnit.SECONDS);
+        for (Future<Void> f : pool.invokeAll(tasks)) f.get(10, TimeUnit.SECONDS);
         pool.shutdownNow();
-        assertTrue(pool.awaitTermination(2, TimeUnit.SECONDS));
-
-        long expected = (long) threads * perThread;
-        long actual = store.get(key);
-
-        assertEquals(expected, actual, "All increments should be counted atomically");
+        assertThat(acquired.get()).isEqualTo(500);
+        assertThat(store.count("c")).isEqualTo(500);
     }
 }

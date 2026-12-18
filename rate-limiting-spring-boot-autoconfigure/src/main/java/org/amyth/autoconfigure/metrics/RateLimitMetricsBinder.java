@@ -1,101 +1,76 @@
+/*
+ * Copyright 2025 amythlabs
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.amyth.autoconfigure.metrics;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
 
-import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
-
 /**
- * Micrometer binder + simple counters you can call from Interceptor/WebFilter.
- *
- * Exposes:
- *  - ratelimit.allowed
- *  - ratelimit.blocked
- *
- * Also keeps local AtomicLongs so an Actuator endpoint can expose quick totals
- * without having to query the registry.
+ * Micrometer metrics:
+ * <ul>
+ *   <li>{@code ratelimit.allowed{rule,backend,algo}}</li>
+ *   <li>{@code ratelimit.blocked{rule,backend,algo}}</li>
+ *   <li>{@code ratelimit.store.errors{backend}}</li>
+ * </ul>
+ * The {@code rule} tag has one value per annotated rule or policy, so cardinality stays bounded.
  */
-public final class RateLimitMetricsBinder implements MeterBinder {
+public class RateLimitMetricsBinder extends SimpleRateLimitMetrics implements MeterBinder {
 
-    private final String backendTag;
-    private final String algoTag;
+    private static final String ALGO = "sliding_window_counter";
 
-    private volatile Counter allowedCounter;
-    private volatile Counter blockedCounter;
+    private volatile MeterRegistry registry;
 
-    private final AtomicLong allowedTotal = new AtomicLong();
-    private final AtomicLong blockedTotal = new AtomicLong();
-
-    /**
-     * Creates a new metrics binder for rate limiting statistics.
-     *
-     * @param backendTag The backend store type tag (redis, caffeine, etc)
-     * @param algoTag The rate limiting algorithm tag
-     */
-    public RateLimitMetricsBinder(String backendTag, String algoTag) {
-        this.backendTag = backendTag == null ? "unknown" : backendTag;
-        this.algoTag = algoTag == null ? "sliding_window" : algoTag;
+    /** @param backend the backend tag */
+    public RateLimitMetricsBinder(String backend) {
+        super(backend);
     }
 
     @Override
     public void bindTo(MeterRegistry registry) {
-        Objects.requireNonNull(registry, "registry");
-        this.allowedCounter = Counter.builder("ratelimit.allowed")
-                .tag("backend", backendTag)
-                .tag("algo", algoTag)
-                .description("Count of allowed requests per rate limiting rules")
-                .register(registry);
-
-        this.blockedCounter = Counter.builder("ratelimit.blocked")
-                .tag("backend", backendTag)
-                .tag("algo", algoTag)
-                .description("Count of blocked (429) requests due to rate limiting")
-                .register(registry);
+        this.registry = registry;
+        Counter.builder("ratelimit.store.errors").tag("backend", backend())
+                .description("Rate-limit store failures handled by the fail mode").register(registry);
     }
 
-    /**
-     * Increments the counter for allowed requests.
-     */
-    public void incrementAllowed() {
-        allowedTotal.incrementAndGet();
-        if (allowedCounter != null) allowedCounter.increment();
+    @Override
+    public void allowed(String rule) {
+        super.allowed(rule);
+        count("ratelimit.allowed", "Requests allowed by rate limiting", rule);
     }
 
-    /**
-     * Increments the counter for blocked requests.
-     */
-    public void incrementBlocked() {
-        blockedTotal.incrementAndGet();
-        if (blockedCounter != null) blockedCounter.increment();
+    @Override
+    public void blocked(String rule) {
+        super.blocked(rule);
+        count("ratelimit.blocked", "Requests rejected by rate limiting", rule);
     }
 
-    /**
-     * Gets the total number of allowed requests.
-     *
-     * @return The count of allowed requests
-     */
-    public long getAllowedTotal() { return allowedTotal.get(); }
+    @Override
+    public void storeError() {
+        super.storeError();
+        MeterRegistry r = registry;
+        if (r != null) r.counter("ratelimit.store.errors", "backend", backend()).increment();
+    }
 
-    /**
-     * Gets the total number of blocked requests.
-     *
-     * @return The count of blocked requests
-     */
-    public long getBlockedTotal() { return blockedTotal.get(); }
-
-    /**
-     * Gets the backend store type tag.
-     *
-     * @return The backend store identifier
-     */
-    public String getBackendTag() { return backendTag; }
-
-    /**
-     * Gets the rate limiting algorithm tag.
-     *
-     * @return The algorithm identifier
-     */
-    public String getAlgoTag() { return algoTag; }
+    private void count(String name, String description, String rule) {
+        MeterRegistry r = registry;
+        if (r == null) return;
+        Counter.builder(name).description(description)
+                .tag("rule", rule).tag("backend", backend()).tag("algo", ALGO)
+                .register(r).increment();
+    }
 }

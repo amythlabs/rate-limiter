@@ -20,37 +20,44 @@ import org.amyth.core.api.RateLimitStore;
 import org.amyth.core.api.RateLimiter;
 import org.amyth.core.model.HitResult;
 import org.amyth.core.model.LimitRule;
+import org.amyth.core.model.WindowCounts;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Sliding window implementation of rate limiting.
- * Divides the time window into multiple buckets for more accurate rate limiting.
- * Provides smooth rate limiting by considering partial windows rather than
- * fixed boundaries.
+ * Sliding window counter rate limiter.
+ *
+ * <p>Keeps two counters per rule and key: the current fixed window and the previous one. The
+ * request rate over the last {@code window} is estimated as
+ * {@code previous * (1 - elapsedFraction) + current}, which is smooth (no burst at window
+ * boundaries) and needs exactly one atomic store operation per request.</p>
+ *
+ * <p>Store keys look like {@code {rule:key}:windowMs:index}. The braces form a Redis Cluster hash
+ * tag, so both counters of a key always live on the same cluster node.</p>
  */
 public class SlidingWindowRateLimiter implements RateLimiter {
-    private final RateLimitStore store;
-    private final Clock clock;
-    private final int buckets;
 
     /**
-     * Creates a new sliding window rate limiter.
-     * The window is divided into multiple buckets to achieve a smooth
-     * sliding window effect. More buckets provide smoother limiting but
-     * require more storage.
-     *
-     * @param store   backing store (Caffeine/Redis) for storing bucket counters
-     * @param clock   time source (use Clock.systemUTC()) for timestamp generation
-     * @param buckets number of sub-buckets per window (e.g., 60 for 1-min bucket size within 1-hour window)
+     * Tolerance for floating-point comparisons of the weighted estimate. Stores add it to
+     * {@code permits} so that boundary cases (e.g. exactly 2/3 of a window) don't flip.
      */
-    public SlidingWindowRateLimiter(RateLimitStore store, Clock clock, int buckets) {
+    public static final double EPSILON = 1e-9;
+
+    private final RateLimitStore store;
+    private final Clock clock;
+
+    /**
+     * Creates a limiter.
+     *
+     * @param store the counter store
+     * @param clock time source; {@code null} means {@link Clock#systemUTC()}
+     */
+    public SlidingWindowRateLimiter(RateLimitStore store, Clock clock) {
         this.store = Objects.requireNonNull(store, "store");
-        this.clock = (clock == null) ? Clock.systemUTC() : clock;
-        if (buckets <= 0) throw new IllegalArgumentException("buckets must be > 0");
-        this.buckets = buckets;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Override
@@ -59,26 +66,53 @@ public class SlidingWindowRateLimiter implements RateLimiter {
         Objects.requireNonNull(rule, "rule");
 
         long windowMs = rule.window().toMillis();
-        if (windowMs <= 0) throw new IllegalArgumentException("window must be > 0");
-
-        long bucketSize = Math.max(1, windowMs / buckets); // defend against tiny windows
         long now = clock.millis();
-        long currentBucket = Math.floorDiv(now, bucketSize);
+        long index = Math.floorDiv(now, windowMs);
+        long windowStart = index * windowMs;
+        double elapsed = (double) (now - windowStart) / windowMs;
+        double previousWeight = 1.0 - elapsed;
 
-        String bucketKey = "rl:%s:%d".formatted(key, currentBucket);
+        String base = "{" + sanitize(rule.name()) + ":" + sanitize(key) + "}:" + windowMs + ":";
+        WindowCounts counts = store.tryAcquire(base + index, base + (index - 1),
+                previousWeight, rule.permits(), Duration.ofMillis(2 * windowMs));
 
-        long total = store.incrementAndGet(bucketKey, windowMs);
+        double estimate = counts.previous() * previousWeight + counts.current();
+        long remaining = Math.max(0, (long) Math.floor(rule.permits() - estimate + EPSILON));
+        Instant resetAt = Instant.ofEpochMilli(windowStart + windowMs);
 
-        // Sum previous (buckets - 1) buckets
-        for (int i = 1; i < buckets; i++) {
-            long b = currentBucket - i;
-            total += store.get("rl:%s:%d".formatted(key, b));
+        if (counts.acquired()) {
+            return new HitResult(true, rule.permits(), remaining, resetAt, Duration.ZERO);
         }
+        long retryAtMs = retryAt(counts, rule.permits(), windowStart, windowMs);
+        Duration retryAfter = Duration.ofMillis(Math.max(1, retryAtMs - now));
+        return new HitResult(false, rule.permits(), 0, resetAt, retryAfter);
+    }
 
-        boolean allowed = total <= rule.permits();
-        long remaining = Math.max(0, rule.permits() - total);
-        long resetAtMs = (currentBucket + 1) * bucketSize;
+    /**
+     * Earliest time at which {@code previous * weight + current + 1 <= permits} holds again,
+     * assuming no further successful requests.
+     */
+    static long retryAt(WindowCounts c, long permits, long windowStart, long windowMs) {
+        long current = c.current();
+        long previous = c.previous();
+        if (current + 1 <= permits && previous > 0) {
+            // Still in this window: wait until the previous window's weight has dropped enough.
+            double fraction = 1.0 - (double) (permits - current - 1) / previous;
+            return windowStart + (long) Math.ceil(clamp(fraction) * windowMs - EPSILON);
+        }
+        // The current window alone is full: in the next window it becomes "previous".
+        long nextStart = windowStart + windowMs;
+        if (current <= 0) return nextStart;
+        double fraction = 1.0 - (double) (permits - 1) / current;
+        return nextStart + (long) Math.ceil(clamp(fraction) * windowMs - EPSILON);
+    }
 
-        return new HitResult(allowed, remaining, Instant.ofEpochMilli(resetAtMs));
+    /** Braces would break the Redis Cluster hash tag, so they are replaced. */
+    private static String sanitize(String s) {
+        return s.indexOf('{') < 0 && s.indexOf('}') < 0 ? s : s.replace('{', '_').replace('}', '_');
+    }
+
+    private static double clamp(double v) {
+        return Math.max(0.0, Math.min(1.0, v));
     }
 }

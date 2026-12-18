@@ -9,5 +9,3 @@ management:
 
 ratelimit:
   backend: CAFFEINE
-  sliding-buckets: 60
-  include-forwarded-for: true

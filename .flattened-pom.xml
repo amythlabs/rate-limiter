@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>rate-limiter</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <packaging>pom</packaging>
   <name>Rate Limiter (Parent)</name>
   <description>Parent POM for a Spring-friendly rate limiter with MVC and WebFlux support.</description>
