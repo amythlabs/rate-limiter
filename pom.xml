@@ -242,13 +242,6 @@
                     <value>true</value>
                 </property>
             </activation>
-            <modules>
-                <module>rate-limiting-core</module>
-                <module>rate-limiting-spring-boot-autoconfigure</module>
-                <module>spring-boot-starter-rate-limiter</module>
-                <module>samples/demo-mvc</module>
-                <module>samples/demo-webflux</module>
-            </modules>
             <build>
                 <plugins>
                     <!-- Sign artifacts for Maven Central (release builds only; needs gpg) -->
@@ -280,10 +273,6 @@
                             <publishingServerId>central</publishingServerId>
                             <autoPublish>true</autoPublish>
                             <waitUntil>published</waitUntil>
-                            <excludeArtifacts>
-                                <exclude>io.github.amythlabs:demo-mvc</exclude>
-                                <exclude>io.github.amythlabs:demo-webflux</exclude>
-                            </excludeArtifacts>
                         </configuration>
 
                     </plugin>
