@@ -1,14 +1,44 @@
+/*
+ * Copyright 2025 amythlabs
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.amyth.autoconfigure;
 
 import org.amyth.autoconfigure.actuator.RateLimitEndpoint;
+import org.amyth.autoconfigure.metrics.RateLimitMetrics;
 import org.amyth.autoconfigure.metrics.RateLimitMetricsBinder;
-import org.amyth.autoconfigure.mvc.RateLimitWebMvcConfig;
+import org.amyth.autoconfigure.metrics.SimpleRateLimitMetrics;
+import org.amyth.autoconfigure.reactive.DefaultReactiveRateLimitExceededHandler;
+import org.amyth.autoconfigure.reactive.RateLimitAnnotationWebFilter;
+import org.amyth.autoconfigure.reactive.RateLimitPolicyWebFilter;
+import org.amyth.autoconfigure.reactive.ReactiveRateLimitExceededHandler;
+import org.amyth.autoconfigure.servlet.DefaultRateLimitExceededHandler;
+import org.amyth.autoconfigure.servlet.RateLimitExceededHandler;
+import org.amyth.autoconfigure.servlet.RateLimitInterceptor;
+import org.amyth.autoconfigure.servlet.RateLimitPolicyFilter;
+import org.amyth.autoconfigure.servlet.RateLimitWebMvcConfigurer;
 import org.amyth.autoconfigure.store.redis.RedisRateLimitStore;
-import org.amyth.autoconfigure.webflux.RateLimitWebFilter;
+import org.amyth.autoconfigure.support.AnnotationRules;
+import org.amyth.autoconfigure.support.PolicyRegistry;
+import org.amyth.autoconfigure.support.RateLimitEvaluator;
+import org.amyth.autoconfigure.support.SpelKeyEvaluator;
 import org.amyth.core.algo.SlidingWindowRateLimiter;
-import org.amyth.core.annotation.RateLimit;
 import org.amyth.core.api.RateLimitStore;
 import org.amyth.core.api.RateLimiter;
+import org.amyth.core.net.ClientIpResolver;
+import org.amyth.core.store.ResilientRateLimitStore;
 import org.amyth.core.store.caffeine.CaffeineRateLimitStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -25,110 +55,150 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping;
 
 import java.time.Clock;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.Locale;
 
 /**
- * Auto-configuration for rate limiting functionality.
- * Provides beans for rate limiting store, limiter, metrics, and web integration.
+ * Auto-configuration for rate limiting.
+ *
+ * <p>Every optional integration (Redis, Micrometer, Actuator, MVC, WebFlux) lives in its own
+ * nested configuration guarded by {@code @ConditionalOnClass}, so a missing optional library never
+ * breaks the application. Nested configurations are registered before the outer bean methods,
+ * which lets the outer {@code @ConditionalOnMissingBean} defaults step aside.</p>
  */
 @AutoConfiguration
+@ConditionalOnProperty(prefix = "ratelimit", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(RateLimitProperties.class)
 public class RateLimitingAutoConfiguration {
 
-    /**
-     * Creates a new instance of RateLimitingAutoConfiguration.
-     * Default constructor used by Spring Boot for auto-configuration.
-     */
+    /** Order of the annotation WebFilter: after Spring Security's WebFilterChainProxy (-100). */
+    static final int ANNOTATION_WEB_FILTER_ORDER = 0;
+
+    /** Creates the auto-configuration. */
     public RateLimitingAutoConfiguration() {
     }
 
-    /* ---------- Store selection (Caffeine | Redis) ---------- */
+    /* ---------- Redis (only when Spring Data Redis is present) ---------- */
 
-    /**
-     * Creates a Redis-based rate limit store when Redis is available and configured.
-     *
-     * @param props Properties containing Redis configuration
-     * @param redisTemplateProvider Provider for Redis template
-     * @return A Redis-based rate limit store
-     */
-    @Bean
-    @ConditionalOnMissingBean(RateLimitStore.class)
-    @ConditionalOnClass(StringRedisTemplate.class)
-    @ConditionalOnProperty(prefix = "ratelimit", name = "backend", havingValue = "REDIS")
-    public RateLimitStore redisRateLimitStore(
-            RateLimitProperties props,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider
-    ) {
-        if (props.getBackend() == RateLimitProperties.Backend.REDIS) {
-            StringRedisTemplate tpl = redisTemplateProvider.getIfAvailable();
-            if (tpl == null) {
-                throw new IllegalStateException("ratelimit.backend=REDIS but StringRedisTemplate is missing. " +
-                        "Add spring-boot-starter-data-redis and configure Redis connection.");
-            }
-            return new RedisRateLimitStore(tpl, props.getRedisKeyPrefix());
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.data.redis.core.StringRedisTemplate")
+    static class RedisStoreConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        RedisRateLimitStoreFactory redisRateLimitStoreFactory(ObjectProvider<StringRedisTemplate> templates,
+                                                              RateLimitProperties props) {
+            return () -> new RedisRateLimitStore(templates.getObject(), props.getRedisKeyPrefix());
         }
-        return null;
     }
 
-    /**
-     * Creates a Caffeine-based rate limit store as the default implementation.
-     *
-     * @param props Properties containing Caffeine configuration
-     * @return A Caffeine-based rate limit store
-     */
+    /* ---------- Metrics (Micrometer when present) ---------- */
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
+    static class MicrometerConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(RateLimitMetrics.class)
+        RateLimitMetricsBinder rateLimitMetrics(RateLimitProperties props) {
+            return new RateLimitMetricsBinder(backendTag(props));
+        }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(RateLimitMetrics.class)
+    RateLimitMetrics simpleRateLimitMetrics(RateLimitProperties props) {
+        return new SimpleRateLimitMetrics(backendTag(props));
+    }
+
+    /* ---------- Core beans ---------- */
+
+    @Bean
+    @ConditionalOnMissingBean
+    ClientIpResolver rateLimitClientIpResolver(RateLimitProperties props) {
+        return new ClientIpResolver(props.getClientIp().getTrustedProxies(), props.getClientIp().getHeader());
+    }
+
     @Bean
     @ConditionalOnMissingBean(RateLimitStore.class)
-    public RateLimitStore caffeineRateLimitStore(RateLimitProperties props) {
-        return new CaffeineRateLimitStore(props.getCaffeineMaxSize());
+    RateLimitStore rateLimitStore(RateLimitProperties props,
+                                  ObjectProvider<RedisRateLimitStoreFactory> redisFactory,
+                                  RateLimitMetrics metrics) {
+        RateLimitStore local = new CaffeineRateLimitStore(props.getCaffeineMaxSize());
+        if (props.getBackend() != RateLimitProperties.Backend.REDIS) {
+            return local;
+        }
+        RedisRateLimitStoreFactory factory = redisFactory.getIfAvailable();
+        if (factory == null) {
+            throw new IllegalStateException("ratelimit.backend=REDIS but Spring Data Redis is not on the classpath. "
+                    + "Add spring-boot-starter-data-redis and configure spring.data.redis.*");
+        }
+        return new ResilientRateLimitStore(factory.create(), local, props.getFailMode(), e -> metrics.storeError());
     }
 
-    /* ---------- Limiter (Sliding Window) ---------- */
-
-    /**
-     * Creates the rate limiter using the configured store.
-     *
-     * @param store The rate limit store to use
-     * @param props Configuration properties
-     * @return A sliding window rate limiter instance
-     */
     @Bean
     @ConditionalOnMissingBean(RateLimiter.class)
-    public RateLimiter rateLimiter(RateLimitStore store, RateLimitProperties props) {
-        return new SlidingWindowRateLimiter(store, Clock.systemUTC(), props.getSlidingBuckets());
+    RateLimiter rateLimiter(RateLimitStore store) {
+        return new SlidingWindowRateLimiter(store, Clock.systemUTC());
     }
 
-    /* ---------- Metrics binder (uses tags, not RateLimiter) ---------- */
-
-    /**
-     * Creates a metrics binder for collecting rate limiting statistics.
-     *
-     * @param props Configuration properties
-     * @return A metrics binder instance
-     */
     @Bean
-    @ConditionalOnMissingBean(RateLimitMetricsBinder.class)
-    public RateLimitMetricsBinder rateLimitMetricsBinder(RateLimitProperties props) {
-        String backendTag = props.getBackend().name().toLowerCase();     // "caffeine" | "redis"
-        String algoTag = "sliding_window";                                // constant for now
-        return new RateLimitMetricsBinder(backendTag, algoTag);
+    @ConditionalOnMissingBean
+    PolicyRegistry rateLimitPolicyRegistry(RateLimitProperties props) {
+        return new PolicyRegistry(props.getPolicies());
     }
 
-    /* ---------- MVC wiring ---------- */
+    @Bean
+    @ConditionalOnMissingBean
+    AnnotationRules rateLimitAnnotationRules() {
+        return new AnnotationRules();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    SpelKeyEvaluator rateLimitSpelKeyEvaluator() {
+        return new SpelKeyEvaluator();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    RateLimitEvaluator rateLimitEvaluator(RateLimiter limiter, RateLimitMetrics metrics, RateLimitProperties props) {
+        return new RateLimitEvaluator(limiter, metrics, props.isSendHeaders());
+    }
+
+    /* ---------- Spring MVC ---------- */
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     @ConditionalOnClass(name = "org.springframework.web.servlet.config.annotation.WebMvcConfigurer")
-    static class ServletMvcConfiguration {
+    static class ServletConfiguration {
+
         @Bean
-        public RateLimitWebMvcConfig rateLimitWebMvcConfig(
-                RateLimiter limiter,
-                RateLimitProperties props,
-                RateLimitMetricsBinder metrics
-        ) {
-            return new RateLimitWebMvcConfig(limiter, props, metrics);
+        @ConditionalOnMissingBean
+        RateLimitExceededHandler rateLimitExceededHandler() {
+            return new DefaultRateLimitExceededHandler();
+        }
+
+        @Bean
+        RateLimitInterceptor rateLimitInterceptor(AnnotationRules rules, RateLimitEvaluator evaluator,
+                                                  ClientIpResolver ipResolver, SpelKeyEvaluator spel,
+                                                  RateLimitExceededHandler handler) {
+            return new RateLimitInterceptor(rules, evaluator, ipResolver, spel, handler);
+        }
+
+        @Bean
+        RateLimitWebMvcConfigurer rateLimitWebMvcConfigurer(RateLimitInterceptor interceptor) {
+            return new RateLimitWebMvcConfigurer(interceptor);
+        }
+
+        @Bean
+        RateLimitPolicyFilter rateLimitPolicyFilter(PolicyRegistry policies, RateLimitEvaluator evaluator,
+                                                    ClientIpResolver ipResolver, RateLimitExceededHandler handler,
+                                                    RateLimitProperties props) {
+            return new RateLimitPolicyFilter(policies, evaluator, ipResolver, handler, props.getFilterOrder());
         }
     }
+
+    /* ---------- Spring WebFlux ---------- */
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
@@ -137,50 +207,50 @@ public class RateLimitingAutoConfiguration {
             "reactor.core.publisher.Mono",
             "org.springframework.web.reactive.result.method.annotation.RequestMappingHandlerMapping"
     })
-    static class ReactiveWebFluxConfiguration {
+    static class ReactiveConfiguration {
+
         @Bean
-        public RateLimitWebFilter rateLimitWebFilter(
-                RateLimiter limiter,
-                RateLimitProperties props,
-                RateLimitMetricsBinder metrics,
-                @Qualifier("requestMappingHandlerMapping")
-                RequestMappingHandlerMapping mapping
-        ) {
-            // Build registry of (METHOD path -> RateLimit) once at startup
-            Map<String, RateLimit> registry = new HashMap<>();
-            mapping.getHandlerMethods().forEach((info, handler) -> {
-                RateLimit ann = handler.getMethodAnnotation(RateLimit.class);
-                if (ann == null) {
-                    ann = handler.getBeanType().getAnnotation(RateLimit.class);
-                }
-                if (ann != null) {
-                    RateLimit finalAnn = ann;
-                    info.getPatternsCondition().getPatterns().forEach(p -> {
-                        info.getMethodsCondition().getMethods().forEach(m -> {
-                            registry.put(m.name() + " " + p.getPatternString(), finalAnn);
-                        });
-                    });
-                }
-            });
-            return new RateLimitWebFilter(limiter, props, metrics, registry);
+        @ConditionalOnMissingBean
+        ReactiveRateLimitExceededHandler reactiveRateLimitExceededHandler() {
+            return new DefaultReactiveRateLimitExceededHandler();
+        }
+
+        @Bean
+        RateLimitPolicyWebFilter rateLimitPolicyWebFilter(PolicyRegistry policies, RateLimitEvaluator evaluator,
+                                                          ClientIpResolver ipResolver,
+                                                          ReactiveRateLimitExceededHandler handler,
+                                                          RateLimitProperties props) {
+            return new RateLimitPolicyWebFilter(policies, evaluator, ipResolver, handler, props.getFilterOrder());
+        }
+
+        @Bean
+        RateLimitAnnotationWebFilter rateLimitAnnotationWebFilter(
+                @Qualifier("requestMappingHandlerMapping") ObjectProvider<RequestMappingHandlerMapping> mapping,
+                AnnotationRules rules, RateLimitEvaluator evaluator, ClientIpResolver ipResolver,
+                SpelKeyEvaluator spel, ReactiveRateLimitExceededHandler handler) {
+            return new RateLimitAnnotationWebFilter(mapping, rules, evaluator, ipResolver, spel, handler,
+                    ANNOTATION_WEB_FILTER_ORDER);
         }
     }
 
-    /* ---------- Actuator endpoint ---------- */
+    /* ---------- Actuator ---------- */
 
-    /**
-     * Creates the rate limit actuator endpoint when actuator is available.
-     *
-     * @param limiter The rate limiter instance
-     * @param metrics The metrics binder
-     * @return A rate limit endpoint instance
-     */
-    @Bean
-    @ConditionalOnAvailableEndpoint(endpoint = RateLimitEndpoint.class)
-    public RateLimitEndpoint rateLimitEndpoint(
-            RateLimiter limiter,
-            RateLimitMetricsBinder metrics
-    ) {
-        return new RateLimitEndpoint(limiter, metrics);
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {
+            "org.springframework.boot.actuate.endpoint.annotation.Endpoint",
+            "org.springframework.boot.actuate.autoconfigure.endpoint.condition.ConditionalOnAvailableEndpoint"
+    })
+    static class ActuatorConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnAvailableEndpoint(endpoint = RateLimitEndpoint.class)
+        RateLimitEndpoint rateLimitEndpoint(RateLimitMetrics metrics, PolicyRegistry policies) {
+            return new RateLimitEndpoint(metrics, policies);
+        }
+    }
+
+    static String backendTag(RateLimitProperties props) {
+        return props.getBackend().name().toLowerCase(Locale.ROOT);
     }
 }

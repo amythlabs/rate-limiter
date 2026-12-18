@@ -7,19 +7,21 @@ management:
       exposure:
         include: health,info,ratelimit
 
-#ratelimit:
-#  backend: CAFFEINE
-#  sliding-buckets: 60
-#  include-forwarded-for: true
-
 ratelimit:
   backend: REDIS
   redis-key-prefix: "demo:ratelimit:"
-  sliding-buckets: 60
-  include-forwarded-for: true
+  fail-mode: FALLBACK_LOCAL          # keep limiting in memory if Redis is down
+  # client-ip:
+  #   trusted-proxies: [10.0.0.0/8]  # only when running behind your own proxy
+  policies:
+    - name: api-default
+      paths: ["/api/**"]
+      permits: 100
+      window: 1m
 
 spring:
   data:
     redis:
-      url: redis://default:qNSOX6ABFJT29gIVxg0dCGmVkGRSRyfX@redis-17522.crce202.eu-west-3-1.ec2.redns.redis-cloud.com:17522
-      timeout: 30s
+      # Never commit real credentials: set REDIS_URL in your environment.
+      url: ${REDIS_URL:redis://localhost:6379}
+      timeout: 2s

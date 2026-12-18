@@ -20,13 +20,13 @@ We welcome issues, feature requests, and pull requests. To keep things smooth:
     ```bash
     mvn clean verify
     ```
-3. Follow the existing code style (Java 21 + Spring Boot conventions).
+3. Follow the existing code style (Java 17+ source level, Spring Boot 4 conventions).
 4. Add or update tests for any new functionality or bug fixes.
 5. Update documentation (`README.md`, Javadoc) if relevant.
 6. Submit a pull request against the `main` branch with a clear description.
 
 ## 📖 Development Setup
-- **Java:** 21+
+- **Java:** 17+
 - **Maven:** 3.9+
 - Run `mvn clean verify` to check everything passes before committing.
 

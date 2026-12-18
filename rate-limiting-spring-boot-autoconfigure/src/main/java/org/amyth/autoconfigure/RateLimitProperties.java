@@ -1,196 +1,285 @@
+/*
+ * Copyright 2025 amythlabs
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.amyth.autoconfigure;
 
-import org.amyth.core.api.KeyStrategy;
+import org.amyth.core.store.ResilientRateLimitStore.FailMode;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Configuration properties for rate limiting functionality.
- * Prefix: "ratelimit"
+ * Settings under the {@code ratelimit} prefix.
+ *
+ * <pre>{@code
+ * ratelimit:
+ *   backend: redis                 # caffeine (default) | redis
+ *   fail-mode: fallback-local      # what to do when Redis fails: fallback-local | allow | deny
+ *   client-ip:
+ *     trusted-proxies: [10.0.0.0/8, 172.16.0.0/12]
+ *     header: X-Forwarded-For      # or CF-Connecting-IP, X-Real-IP
+ *   policies:                      # path-based limits, applied before Spring Security
+ *     - name: api
+ *       paths: ["/api/**"]
+ *       permits: 300
+ *       window: 1m
+ * }</pre>
  */
 @ConfigurationProperties("ratelimit")
 public class RateLimitProperties {
 
-    /**
-     * Available backend storage types for rate limiting.
-     */
+    /** Where counters are stored. */
     public enum Backend {
-        /**
-         * In-memory cache implementation using Caffeine
-         */
+        /** In-memory (per instance). */
         CAFFEINE,
-
-        /**
-         * Distributed cache implementation using Redis
-         */
+        /** Redis, shared by all instances. */
         REDIS
     }
 
-    /**
-     * Creates a new instance of RateLimitProperties.
-     * Default constructor used by Spring Boot for properties binding.
-     */
-    public RateLimitProperties() {
-    }
+    /** Whether rate limiting is active. */
+    private boolean enabled = true;
 
+    /** Counter store. */
     private Backend backend = Backend.CAFFEINE;
-    private int slidingBuckets = 60;
-    private long defaultPermits = 60;
-    private Duration defaultWindow = Duration.ofMinutes(1);
-    private boolean sendHeaders = true;
-    private boolean includeForwardedFor = true;
 
-    // caffeine
+    /** Behaviour when the Redis backend fails. */
+    private FailMode failMode = FailMode.FALLBACK_LOCAL;
+
+    /** Maximum counters held in memory (Caffeine backend and Redis fallback). */
     private long caffeineMaxSize = 200_000;
 
-    // redis
+    /** Prefix for Redis keys. */
     private String redisKeyPrefix = "rl:";
 
-    // key fallback
-    private KeyStrategy defaultStrategy = KeyStrategy.IP;
+    /** Global switch for X-RateLimit-* and Retry-After headers. */
+    private boolean sendHeaders = true;
 
-    /**
-     * Gets the configured backend storage type.
-     * @return The backend storage type (CAFFEINE or REDIS)
-     */
+    /** Order of the policy filter; the default runs before Spring Security (-100). */
+    private int filterOrder = -110;
+
+    /** How the client IP is determined. */
+    private ClientIp clientIp = new ClientIp();
+
+    /** Path-based limits keyed by client IP. */
+    private List<Policy> policies = new ArrayList<>();
+
+    /** Client IP settings. */
+    public static class ClientIp {
+
+        /**
+         * CIDR ranges of proxies allowed to set the client-IP header (load balancer, reverse
+         * proxy, CDN). Empty means proxy headers are ignored and the remote address is used.
+         */
+        private List<String> trustedProxies = new ArrayList<>();
+
+        /** Header with the client IP, read only from trusted proxies. Defaults to X-Forwarded-For. */
+        private String header = "X-Forwarded-For";
+
+        /** @return trusted proxy ranges */
+        public List<String> getTrustedProxies() {
+            return trustedProxies;
+        }
+
+        /** @param trustedProxies trusted proxy ranges */
+        public void setTrustedProxies(List<String> trustedProxies) {
+            this.trustedProxies = trustedProxies;
+        }
+
+        /** @return the client-IP header */
+        public String getHeader() {
+            return header;
+        }
+
+        /** @param header the client-IP header */
+        public void setHeader(String header) {
+            this.header = header;
+        }
+    }
+
+    /** A path-based limit, keyed by client IP. */
+    public static class Policy {
+
+        /** Rule name (metrics tag and counter namespace). Defaults to policy-N. */
+        private String name;
+
+        /** Ant-style path patterns this policy applies to, e.g. /api/**. */
+        private List<String> paths = new ArrayList<>();
+
+        /** Paths excluded from this policy. */
+        private List<String> excludePaths = new ArrayList<>();
+
+        /** Requests allowed per window. */
+        private long permits;
+
+        /** Window length. */
+        private Duration window = Duration.ofMinutes(1);
+
+        /** Status returned when the limit is exceeded. */
+        private int httpStatus = 429;
+
+        /** @return the name */
+        public String getName() {
+            return name;
+        }
+
+        /** @param name the name */
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        /** @return the path patterns */
+        public List<String> getPaths() {
+            return paths;
+        }
+
+        /** @param paths the path patterns */
+        public void setPaths(List<String> paths) {
+            this.paths = paths;
+        }
+
+        /** @return excluded path patterns */
+        public List<String> getExcludePaths() {
+            return excludePaths;
+        }
+
+        /** @param excludePaths excluded path patterns */
+        public void setExcludePaths(List<String> excludePaths) {
+            this.excludePaths = excludePaths;
+        }
+
+        /** @return permits per window */
+        public long getPermits() {
+            return permits;
+        }
+
+        /** @param permits permits per window */
+        public void setPermits(long permits) {
+            this.permits = permits;
+        }
+
+        /** @return the window */
+        public Duration getWindow() {
+            return window;
+        }
+
+        /** @param window the window */
+        public void setWindow(Duration window) {
+            this.window = window;
+        }
+
+        /** @return the rejection status */
+        public int getHttpStatus() {
+            return httpStatus;
+        }
+
+        /** @param httpStatus the rejection status */
+        public void setHttpStatus(int httpStatus) {
+            this.httpStatus = httpStatus;
+        }
+    }
+
+    /** @return whether rate limiting is enabled */
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    /** @param enabled whether rate limiting is enabled */
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    /** @return the backend */
     public Backend getBackend() {
         return backend;
     }
 
-    /**
-     * Sets the backend storage type.
-     * @param backend The backend storage type to use
-     */
+    /** @param backend the backend */
     public void setBackend(Backend backend) {
         this.backend = backend;
     }
 
-    /**
-     * Gets the number of sliding window buckets.
-     * @return Number of buckets used in the sliding window
-     */
-    public int getSlidingBuckets() {
-        return slidingBuckets;
+    /** @return the fail mode */
+    public FailMode getFailMode() {
+        return failMode;
     }
 
-    /**
-     * Sets the number of sliding window buckets.
-     * @param slidingBuckets Number of buckets to use
-     */
-    public void setSlidingBuckets(int slidingBuckets) {
-        this.slidingBuckets = slidingBuckets;
+    /** @param failMode the fail mode */
+    public void setFailMode(FailMode failMode) {
+        this.failMode = failMode;
     }
 
-    /**
-     * Gets the default number of permits allowed per window.
-     * @return Default number of permits
-     */
-    public long getDefaultPermits() {
-        return defaultPermits;
-    }
-
-    /**
-     * Sets the default number of permits allowed per window.
-     * @param defaultPermits Number of permits to allow
-     */
-    public void setDefaultPermits(long defaultPermits) {
-        this.defaultPermits = defaultPermits;
-    }
-
-    /**
-     * Gets the default time window duration.
-     * @return Default time window
-     */
-    public Duration getDefaultWindow() {
-        return defaultWindow;
-    }
-
-    /**
-     * Sets the default time window duration.
-     * @param defaultWindow Time window to use
-     */
-    public void setDefaultWindow(Duration defaultWindow) {
-        this.defaultWindow = defaultWindow;
-    }
-
-    /**
-     * Checks if rate limit headers should be sent in responses.
-     * @return true if headers should be sent, false otherwise
-     */
-    public boolean isSendHeaders() {
-        return sendHeaders;
-    }
-
-    /**
-     * Sets whether rate limit headers should be sent in responses.
-     * @param sendHeaders true to send headers, false otherwise
-     */
-    public void setSendHeaders(boolean sendHeaders) {
-        this.sendHeaders = sendHeaders;
-    }
-
-    /**
-     * Checks if X-Forwarded-For header should be included in rate limit key.
-     * @return true if X-Forwarded-For should be included, false otherwise
-     */
-    public boolean isIncludeForwardedFor() {
-        return includeForwardedFor;
-    }
-
-    /**
-     * Sets whether X-Forwarded-For header should be included in rate limit key.
-     * @param includeForwardedFor true to include header, false otherwise
-     */
-    public void setIncludeForwardedFor(boolean includeForwardedFor) {
-        this.includeForwardedFor = includeForwardedFor;
-    }
-
-    /**
-     * Gets the maximum size of the Caffeine cache.
-     * @return Maximum number of entries in Caffeine cache
-     */
+    /** @return max in-memory counters */
     public long getCaffeineMaxSize() {
         return caffeineMaxSize;
     }
 
-    /**
-     * Sets the maximum size of the Caffeine cache.
-     * @param caffeineMaxSize Maximum number of entries to store
-     */
+    /** @param caffeineMaxSize max in-memory counters */
     public void setCaffeineMaxSize(long caffeineMaxSize) {
         this.caffeineMaxSize = caffeineMaxSize;
     }
 
-    /**
-     * Gets the Redis key prefix for rate limit entries.
-     * @return Prefix used for Redis keys
-     */
+    /** @return the Redis key prefix */
     public String getRedisKeyPrefix() {
         return redisKeyPrefix;
     }
 
-    /**
-     * Sets the Redis key prefix for rate limit entries.
-     * @param redisKeyPrefix Prefix to use for Redis keys
-     */
+    /** @param redisKeyPrefix the Redis key prefix */
     public void setRedisKeyPrefix(String redisKeyPrefix) {
         this.redisKeyPrefix = redisKeyPrefix;
     }
 
-    /**
-     * Gets the default key strategy for rate limiting.
-     * @return Default strategy for generating rate limit keys
-     */
-    public KeyStrategy getDefaultStrategy() {
-        return defaultStrategy;
+    /** @return whether headers are sent */
+    public boolean isSendHeaders() {
+        return sendHeaders;
     }
 
-    /**
-     * Sets the default key strategy for rate limiting.
-     * @param defaultStrategy Strategy to use for generating rate limit keys
-     */
-    public void setDefaultStrategy(KeyStrategy defaultStrategy) {
-        this.defaultStrategy = defaultStrategy;
+    /** @param sendHeaders whether headers are sent */
+    public void setSendHeaders(boolean sendHeaders) {
+        this.sendHeaders = sendHeaders;
+    }
+
+    /** @return the policy filter order */
+    public int getFilterOrder() {
+        return filterOrder;
+    }
+
+    /** @param filterOrder the policy filter order */
+    public void setFilterOrder(int filterOrder) {
+        this.filterOrder = filterOrder;
+    }
+
+    /** @return client IP settings */
+    public ClientIp getClientIp() {
+        return clientIp;
+    }
+
+    /** @param clientIp client IP settings */
+    public void setClientIp(ClientIp clientIp) {
+        this.clientIp = clientIp;
+    }
+
+    /** @return the policies */
+    public List<Policy> getPolicies() {
+        return policies;
+    }
+
+    /** @param policies the policies */
+    public void setPolicies(List<Policy> policies) {
+        this.policies = policies;
     }
 }

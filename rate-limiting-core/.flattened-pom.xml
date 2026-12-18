@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>rate-limiting-core</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <name>Rate Limiting Core</name>
   <description>Framework-agnostic rate limiting algorithms and store SPI (sliding window etc.); Caffeine/Redis-ready.</description>
   <url>https://github.com/amythlabs/rate-limiter</url>

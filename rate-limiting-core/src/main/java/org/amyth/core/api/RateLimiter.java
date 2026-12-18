@@ -28,6 +28,7 @@ public interface RateLimiter {
 
     /**
      * Records a hit against the rate limit and returns the result.
+     * Counters are kept per rule name and key, so different rules never share a budget.
      *
      * @param key  the unique identifier for the rate limit bucket
      * @param rule the rate limiting rule defining permits and time window

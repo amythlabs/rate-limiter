@@ -16,13 +16,29 @@
 
 package org.amyth.core.model;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Represents the result of a rate limit check.
+ * Decision for one request.
  *
- * @param allowed   whether the request is allowed to proceed
- * @param remaining the number of remaining permits in the current time window
- * @param resetAt   the instant when the rate limit window resets
+ * @param allowed    whether the request may proceed
+ * @param limit      permits per window for the rule
+ * @param remaining  permits left right now (never negative)
+ * @param resetAt    when the current fixed window ends
+ * @param retryAfter for a rejected request, how long until a retry is expected to succeed;
+ *                   {@link Duration#ZERO} when allowed
  */
-public record HitResult(boolean allowed, long remaining, Instant resetAt) {}
+public record HitResult(boolean allowed, long limit, long remaining, Instant resetAt, Duration retryAfter) {
+
+    /**
+     * Retry-After in whole seconds, rounded up, at least 1 for rejected requests.
+     *
+     * @return seconds to wait
+     */
+    public long retryAfterSeconds() {
+        if (allowed) return 0;
+        long ms = retryAfter.toMillis();
+        return Math.max(1, (ms + 999) / 1000);
+    }
+}

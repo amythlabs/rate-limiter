@@ -16,34 +16,38 @@
 
 package org.amyth.core.api;
 
+import org.amyth.core.model.WindowCounts;
+
+import java.time.Duration;
+
 /**
- * Storage interface for rate limiting counters.
- * Abstracts the underlying storage mechanism (Redis, in-memory, etc.)
- * and provides atomic operations for managing rate limit buckets.
+ * Storage for rate-limit counters (in-memory, Redis, ...).
+ *
+ * <p>The limiter uses the <em>sliding window counter</em> algorithm: one counter for the current
+ * fixed window and one for the previous window, with the previous one weighted by how much of it
+ * still overlaps the sliding window. A store must perform the whole check in <b>one atomic
+ * operation</b> (one network round trip for remote stores):</p>
+ * <ol>
+ *   <li>read {@code current} and {@code previous};</li>
+ *   <li>if {@code previous * previousWeight + current + 1 <= permits + 1e-9}, increment {@code current}
+ *       (setting its time-to-live when it is created) and report {@code acquired = true};</li>
+ *   <li>otherwise change nothing and report {@code acquired = false}.</li>
+ * </ol>
+ * Rejected requests are not counted, so a client that keeps retrying is let in again as soon as
+ * the window has slid far enough.
  */
 public interface RateLimitStore {
-    /**
-     * Atomically add a hit for a window bucket and return current count.
-     * For sliding window you’ll manage multiple buckets (e.g., per-minute).
-     * @param bucketKey the unique identifier for the rate limit bucket
-     * @param ttlMillis time-to-live in milliseconds for the bucket
-     * @return the updated count value after incrementing
-     */
-    long incrementAndGet(String bucketKey, long ttlMillis);
 
     /**
-     * Retrieves the current count for the given bucket.
+     * Atomically checks and, if allowed, consumes one permit.
      *
-     * @param bucketKey the unique identifier for the rate limit bucket
-     * @return the current count value
+     * @param currentWindowKey  key of the current window's counter
+     * @param previousWindowKey key of the previous window's counter
+     * @param previousWeight    weight of the previous window, between 0 and 1
+     * @param permits           permits allowed per sliding window
+     * @param ttl               time-to-live for a newly created counter
+     * @return the counters after the operation and whether a permit was acquired
      */
-    long get(String bucketKey);
-
-    /**
-     * Sets or updates the expiration time for a bucket.
-     *
-     * @param bucketKey the unique identifier for the rate limit bucket
-     * @param ttlMillis time-to-live in milliseconds for the bucket
-     */
-    void expire(String bucketKey, long ttlMillis);
+    WindowCounts tryAcquire(String currentWindowKey, String previousWindowKey,
+                            double previousWeight, long permits, Duration ttl);
 }
