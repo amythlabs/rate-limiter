@@ -6,7 +6,7 @@
 
     <groupId>io.github.amythlabs</groupId>
     <artifactId>rate-limiter</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
     <packaging>pom</packaging>
     <name>Rate Limiter (Parent)</name>
     <description>Parent POM for a Spring-friendly rate limiter with MVC and WebFlux support.</description>
@@ -48,10 +48,10 @@
     </modules>
 
     <properties>
-        <revision>0.2.0</revision>
+        <revision>0.2.1</revision>
         <!-- Spring Boot 4 baseline is Java 17; the library is compiled for 17 and runs on 17+ -->
         <maven.compiler.release>17</maven.compiler.release>
-        <spring.boot.version>4.1.2</spring.boot.version>
+        <spring.boot.version>4.1.4</spring.boot.version>
         <caffeine.version>3.2.2</caffeine.version>
 
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
