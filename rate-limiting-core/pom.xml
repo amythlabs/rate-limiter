@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.github.amythlabs</groupId>
         <artifactId>rate-limiter</artifactId>
-        <version>0.2.0</version>
+        <version>0.2.1</version>
     </parent>
 
     <artifactId>rate-limiting-core</artifactId>

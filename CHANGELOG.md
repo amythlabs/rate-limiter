@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+Security update for dependencies; no code changes.
+
+- Built against Spring Boot 4.1.4 / Spring Framework 7.0.12 (was 4.1.2 / 7.0.10), which fixes
+  CVE-2026-59374, CVE-2026-59430, CVE-2026-59431 and other Spring Framework advisories fixed in 7.0.11.
+- The library itself is not affected: it doesn't use Spring data binding, and its SpEL keys are
+  written by the developer (not by request input) and run in a restricted `SimpleEvaluationContext`.
+  Applications that manage versions with the Spring Boot BOM already get their own Spring Framework version.
+
 ## 0.2.0
 
 Requires **Spring Boot 4.x** (Java 17+). Use 0.1.0 for Spring Boot 3.

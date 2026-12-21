@@ -33,7 +33,7 @@ Annotate endpoints, or limit whole path groups from configuration. Counters live
 <dependency>
   <groupId>io.github.amythlabs</groupId>
   <artifactId>spring-boot-starter-rate-limiter</artifactId>
-  <version>0.2.0</version>
+  <version>0.2.1</version>
 </dependency>
 
 <!-- Optional: shared counters across instances -->
@@ -49,7 +49,7 @@ Annotate endpoints, or limit whole path groups from configuration. Counters live
 </dependency>
 ```
 
-Gradle: `implementation("io.github.amythlabs:spring-boot-starter-rate-limiter:0.2.0")`
+Gradle: `implementation("io.github.amythlabs:spring-boot-starter-rate-limiter:0.2.1")`
 
 ### 2. Annotate endpoints
 
